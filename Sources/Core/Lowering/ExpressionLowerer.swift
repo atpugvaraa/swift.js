@@ -357,8 +357,18 @@ public class ExpressionLowerer {
             return .identifier(memberName)
         }
 
+        // Theme.dark -> "dark" (enums are string unions); Theme.allCases stays a member access
+        if let enumName = base.as(DeclReferenceExprSyntax.self)?.baseName.text,
+           let cases = context.enumTypes[enumName] {
+            context.use(enumName)
+            if cases.contains(memberName) { return .stringLiteral(memberName) }
+        }
+
         let baseExpr = lower(base)
         let kind = inferMemberAccessKind(base: base, member: memberName)
+
+        // An enum value is its raw value (the case name)
+        if memberName == "rawValue" { return baseExpr }
 
         // Swift collection/String properties with a different name in JS
         if kind == .instance || kind == .unknown {

@@ -42,6 +42,9 @@ public class LoweringContext {
     /// Model structs in the file (non-View structs), usable as TypeScript types
     public var modelTypes: Set<String> = []
 
+    /// Enums (name -> case names), emitted as string unions
+    public var enumTypes: [String: [String]] = [:]
+
     /// Swift types with a direct TypeScript equivalent, or nil.
     public func typeScriptType(_ type: TypeSyntax) -> String? {
         if let identifier = type.as(IdentifierTypeSyntax.self), identifier.genericArgumentClause == nil {
@@ -49,7 +52,7 @@ public class LoweringContext {
             case "String", "Character", "UUID": return "string"
             case "Int", "Double", "Float", "CGFloat": return "number"
             case "Bool": return "boolean"
-            case let name where modelTypes.contains(name):
+            case let name where modelTypes.contains(name) || enumTypes[name] != nil:
                 use(name)
                 return name
             default: return nil

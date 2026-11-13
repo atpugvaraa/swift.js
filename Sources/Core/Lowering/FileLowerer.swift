@@ -34,6 +34,13 @@ public class FileLowerer {
             context.modelTypes.insert(name)
             context.externalModules[name] = modelModule
         }
+        for (name, enumeration) in project.enums where enumeration.module != module {
+            context.enumTypes[name] = enumeration.cases
+            context.externalModules[name] = enumeration.module
+        }
+        for decl in parsed.statements.compactMap({ $0.item.as(EnumDeclSyntax.self) }) {
+            context.enumTypes[decl.name.text] = ProjectSymbols.enumCases(decl)
+        }
         // Fold `a + b * c`, `x ? y : z` etc. into trees with Swift's real precedence. Unknown
         // (custom) operators stay unfolded and are reported during lowering.
         let sourceFileSyntax = OperatorTable.standardOperators
@@ -97,6 +104,8 @@ public class FileLowerer {
             } else if let structDecl = statement.item.as(StructDeclSyntax.self),
                       context.modelTypes.contains(structDecl.name.text) {
                 if let model = lowerModel(structDecl) { models.append(model) }
+            } else if let enumDecl = statement.item.as(EnumDeclSyntax.self) {
+                if let enumeration = lowerEnum(enumDecl) { models.append(enumeration) }
             } else {
                 // Only View structs (and component functions) are transpiled so far.
                 context.addDiagnostic("not yet supported: top-level \(declarationName(statement.item))", at: statement)
@@ -358,6 +367,32 @@ public class FileLowerer {
                 isParameter: !(isLet && initial != nil)))
         }
         return .model(name: name, fields: fields)
+    }
+
+    /// `enum Theme: String, CaseIterable { case light, dark }` -> a string union of the case
+    /// names (also their raw values) plus `Theme.allCases`.
+    private func lowerEnum(_ enumDecl: EnumDeclSyntax) -> IRStatement? {
+        let name = enumDecl.name.text
+        let rawType = enumDecl.inheritanceClause?.inheritedTypes
+            .compactMap { $0.type.as(IdentifierTypeSyntax.self)?.name.text }
+            .first { ["Int", "Double", "Character", "UInt"].contains($0) }
+        if let rawType {
+            context.addDiagnostic("not yet supported: enum \(name) with \(rawType) raw values", at: enumDecl)
+            return nil
+        }
+        for member in enumDecl.memberBlock.members {
+            if let caseDecl = member.decl.as(EnumCaseDeclSyntax.self) {
+                for element in caseDecl.elements where element.parameterClause != nil || element.rawValue != nil {
+                    context.addDiagnostic("not yet supported: enum case \(element.trimmedDescription) (associated or explicit raw value)", at: element)
+                }
+            } else if let varDecl = member.decl.as(VariableDeclSyntax.self),
+                      varDecl.bindings.first?.pattern.as(IdentifierPatternSyntax.self)?.identifier.text == "id" {
+                continue  // Identifiable's `id`: a case is its own identity as a string
+            } else {
+                context.addDiagnostic("not yet supported: \(declarationName(member.decl)) in enum \(name)", at: member)
+            }
+        }
+        return .enumeration(name: name, cases: ProjectSymbols.enumCases(enumDecl))
     }
 
     /// TypeScript type of a literal default value (`""`, `0`, `false`, `UUID()`).

@@ -949,4 +949,56 @@ final class TranspilerIntegrationTests: XCTestCase {
         XCTAssertTrue(output.contains("const step = 5;"), output)
         XCTAssertTrue(output.contains("setCount((count) => count + step)"), output)
     }
+
+    func testEnumsBecomeStringUnions() throws {
+        let source = """
+            import SwiftUI
+
+            enum Theme: String, CaseIterable, Identifiable {
+                case light, dark
+                case system
+                var id: String { rawValue }
+            }
+
+            struct Settings {
+                var theme: Theme = .system
+            }
+
+            struct Page: View {
+                @State private var settings = Settings()
+                @State private var theme: Theme = .light
+
+                var isDark: Bool { theme == .dark || settings.theme == Theme.dark }
+
+                var body: some View {
+                    VStack {
+                        ForEach(Theme.allCases) { option in
+                            Button(option.rawValue) { theme = option }
+                        }
+                    }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            #"export type Theme = "light" | "dark" | "system";"#,
+            #"export const Theme = { allCases: ["light", "dark", "system"] as Theme[] };"#,
+            #"export type Settings = { theme: Theme };"#,
+            #"theme: "system""#,
+            #"useState<Theme>("light")"#,
+            #"const isDark = theme === "dark" || settings.theme === "dark";"#,
+            "{Theme.allCases.map((option) => <Button key={option}",
+            "{option}",
+            "setTheme(option)",
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+
+        let associated = source.replacingOccurrences(of: "case system", with: "case custom(String)")
+        XCTAssertThrowsError(try Transpiler().transpile(associated)) { error in
+            XCTAssertTrue("\(error)".contains("not yet supported: enum case custom(String)"), "\(error)")
+        }
+    }
 }

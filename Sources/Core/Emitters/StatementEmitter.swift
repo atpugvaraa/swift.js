@@ -54,6 +54,12 @@ public final class StatementEmitter {
             context.outdent()
             return result + "\(context.linePrefix())};"
 
+        case .enumeration(let name, let cases):
+            // export type Theme = "light" | "dark"; export const Theme = { allCases: [...] };
+            let literals = cases.map { "\"\($0)\"" }
+            return "\(context.linePrefix())export type \(name) = \(literals.joined(separator: " | "));\n"
+                + "\(context.linePrefix())export const \(name) = { allCases: [\(literals.joined(separator: ", "))] as \(name)[] };"
+
         case .block(let statements):
             var result = "\(context.linePrefix()){\n"
             context.indent()

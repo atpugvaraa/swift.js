@@ -178,6 +178,11 @@ public class ViewLowerer {
             key = .identifier(parameter)
         } else {
             data = exprLowerer.lower(first.expression)
+            // ForEach(Theme.allCases): each case is its own identity
+            if let member = first.expression.as(MemberAccessExprSyntax.self), member.declName.baseName.text == "allCases",
+               let enumName = member.base?.as(DeclReferenceExprSyntax.self)?.baseName.text, context.enumTypes[enumName] != nil {
+                key = .identifier(parameter)
+            }
         }
         if args.count == 2 {
             guard args[1].label?.text == "id", let keyPath = args[1].expression.as(KeyPathExprSyntax.self),

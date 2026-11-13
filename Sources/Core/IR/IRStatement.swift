@@ -31,6 +31,10 @@ public indirect enum IRStatement {
     /// A View method, emitted as `const name = (params) => { body };`
     case functionDeclaration(name: String, parameters: [IRClosureParameter], body: [IRStatement])
 
+    // MARK: - Enums
+    /// A Swift enum without associated values: a string-union type plus `allCases`
+    case enumeration(name: String, cases: [String])
+
     // MARK: - Grouping
     /// `{ … }`: a scoped block (e.g. an `if let` with its binding)
     case block([IRStatement])
