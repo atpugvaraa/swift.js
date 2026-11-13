@@ -20,6 +20,9 @@ public class StatementLowerer {
             if let ifExpr = exprStmt.expression.as(IfExprSyntax.self) {
                 return lowerIfExpression(ifExpr)
             }
+            if let switchExpr = exprStmt.expression.as(SwitchExprSyntax.self) {
+                return lowerSwitchExpression(switchExpr)
+            }
             return .expression(exprLowerer.lower(exprStmt.expression))
         }
         
@@ -193,42 +196,49 @@ public class StatementLowerer {
     
     // MARK: - Switch Statement
     
+    /// `switch` in statement position -> an if / else-if chain (no JS fallthrough to manage).
     private func lowerSwitchExpression(_ switchExpr: SwitchExprSyntax) -> IRStatement {
-        let subject = exprLowerer.lower(switchExpr.subject)
-        
-        var cases: [IRSwitchCase] = []
-        for caseItem in switchExpr.cases {
-            if let switchCase = caseItem.as(SwitchCaseSyntax.self) {
-                cases.append(lowerSwitchCase(switchCase))
-            }
-        }
-        
-        return .switchStatement(value: subject, cases: cases)
-    }
-    
-    private func lowerSwitchCase(_ switchCase: SwitchCaseSyntax) -> IRSwitchCase {
-        let pattern: IRSwitchPattern
-        
-        if let caseLabel = switchCase.label.as(SwitchCaseLabelSyntax.self) {
-            // Get first case item expression
-            if let firstItem = caseLabel.caseItems.first,
-               let exprPattern = firstItem.pattern.as(ExpressionPatternSyntax.self) {
-                pattern = .expression(exprLowerer.lower(exprPattern.expression))
-            } else if let firstItem = caseLabel.caseItems.first,
-                      let identPattern = firstItem.pattern.as(IdentifierPatternSyntax.self) {
-                pattern = .expression(.identifier(identPattern.identifier.text))
+        var chain: [IRStatement]? = nil
+        for branch in switchBranches(switchExpr).reversed() {
+            let body = branch.body.map { lowerCodeBlockItem($0) }
+            if let condition = branch.condition {
+                chain = [.ifStatement(condition: condition, thenBranch: body, elseBranch: chain)]
             } else {
-                pattern = .expression(.identifier("/* pattern */"))
+                chain = body  // default
             }
-        } else if switchCase.label.is(SwitchDefaultLabelSyntax.self) {
-            pattern = .default
-        } else {
-            pattern = .default
         }
-        
-        let body = switchCase.statements.map { lowerCodeBlockItem($0) }
-        
-        return IRSwitchCase(pattern: pattern, body: body)
+        return .sequence(chain ?? [])
+    }
+
+    /// The cases of a `switch` as conditions on the subject (nil for `default`), in order.
+    /// `case .a, .b:` is `subject === "a" || subject === "b"`. Patterns that bind, match
+    /// ranges or have `where` clauses are reported.
+    func switchBranches(_ switchExpr: SwitchExprSyntax) -> [(condition: IRExpression?, body: CodeBlockItemListSyntax)] {
+        let subject = exprLowerer.lower(switchExpr.subject)
+        var branches: [(condition: IRExpression?, body: CodeBlockItemListSyntax)] = []
+        for caseItem in switchExpr.cases {
+            guard let switchCase = caseItem.as(SwitchCaseSyntax.self) else {
+                context.addDiagnostic("not yet supported: #if inside switch", at: caseItem)
+                continue
+            }
+            guard let label = switchCase.label.as(SwitchCaseLabelSyntax.self) else {
+                branches.append((nil, switchCase.statements))  // default
+                continue
+            }
+            var tests: [IRExpression] = []
+            for item in label.caseItems {
+                guard item.whereClause == nil, let pattern = item.pattern.as(ExpressionPatternSyntax.self),
+                      !pattern.expression.is(InfixOperatorExprSyntax.self), !pattern.expression.is(SequenceExprSyntax.self) else {
+                    context.addDiagnostic("not yet supported: switch pattern \(item.trimmedDescription)", at: item)
+                    continue
+                }
+                tests.append(.binary(lhs: subject, op: .equals, rhs: exprLowerer.lower(pattern.expression)))
+            }
+            guard let first = tests.first else { continue }
+            let condition = tests.dropFirst().reduce(first) { .binary(lhs: $0, op: .logicalOr, rhs: $1) }
+            branches.append((condition, switchCase.statements))
+        }
+        return branches
     }
     
     // MARK: - For Loop

@@ -1001,4 +1001,54 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("not yet supported: enum case custom(String)"), "\(error)")
         }
     }
+
+    func testSwitchBecomesConditionalChain() throws {
+        let source = """
+            import SwiftUI
+
+            enum Mode { case idle, loading, done, failed }
+
+            struct Page: View {
+                @State private var mode: Mode = .idle
+                @State private var label = ""
+
+                var body: some View {
+                    switch mode {
+                    case .idle:
+                        Button("Start") { advance() }
+                    case .loading, .failed:
+                        Text("Working")
+                    default:
+                        Text(label)
+                    }
+                }
+
+                func advance() {
+                    switch mode {
+                    case .idle: mode = .loading
+                    case .loading: mode = .done
+                    default: label = "finished"
+                    }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            #"<>{mode === "idle" ? <Button"#,
+            #": (mode === "loading" || mode === "failed") ? <Text>"#,
+            #"if (mode === "idle") {"#,
+            #"setMode("loading");"#,
+            #"} else if (mode === "loading") {"#,
+            #"setLabel("finished");"#,
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+
+        let range = source.replacingOccurrences(of: "case .idle: mode = .loading", with: "case .idle where label.isEmpty: mode = .loading")
+        XCTAssertThrowsError(try Transpiler().transpile(range)) { error in
+            XCTAssertTrue("\(error)".contains("not yet supported: switch pattern .idle where label.isEmpty"), "\(error)")
+        }
+    }
 }

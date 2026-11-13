@@ -140,6 +140,9 @@ public class ViewLowerer {
             if let ifExpr = expr?.as(IfExprSyntax.self) {
                 return lowerViewIf(ifExpr, in: container)
             }
+            if let switchExpr = expr?.as(SwitchExprSyntax.self) {
+                return lowerViewSwitch(switchExpr, in: container)
+            }
             if let expr, let view = lowerViewExpression(expr) {
                 return view
             }
@@ -225,6 +228,23 @@ public class ViewLowerer {
         if view is IRForEachViewNode { return false }
         view.properties.insert(IRProperty(name: "key", value: key), at: 0)
         return true
+    }
+
+    /// `switch x { case .a: A; default: B }` in view content -> nested conditional view nodes.
+    private func lowerViewSwitch(_ switchExpr: SwitchExprSyntax, in container: String) -> IRViewNode? {
+        guard let stmtLowerer else { return nil }
+        var chain: [IRViewNode]? = nil
+        for branch in stmtLowerer.switchBranches(switchExpr).reversed() {
+            let views = lowerViewContent(branch.body, in: container)
+            if let condition = branch.condition {
+                chain = [IRConditionalViewNode(condition: condition, thenViews: views, elseViews: chain)]
+            } else {
+                chain = views  // default
+            }
+        }
+        guard let chain else { return nil }
+        // Only a default case: its views, unconditionally
+        return chain.count == 1 ? chain[0] : IRConditionalViewNode(condition: .boolLiteral(true), thenViews: chain, elseViews: nil)
     }
 
     /// `if cond { A } else if other { B } else { C }` -> nested conditional view nodes.

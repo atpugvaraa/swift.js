@@ -314,6 +314,10 @@ public class FileLowerer {
             return nil
         }
         let expr = item.item.as(ExprSyntax.self) ?? item.item.as(ExpressionStmtSyntax.self)?.expression
+        // A body that is one `if` or `switch` renders the chosen branch
+        if let expr, expr.is(IfExprSyntax.self) || expr.is(SwitchExprSyntax.self) {
+            return viewLowerer.lowerViewContent(statements, in: "body").first
+        }
         guard let expr, let view = viewLowerer.lowerViewExpression(expr) else {
             context.addDiagnostic("not yet supported: body \(item.item.kind)", at: item)
             return nil

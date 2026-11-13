@@ -72,7 +72,9 @@ public final class FileEmitter {
         if let body = component.body {
             result += "\n\(context.linePrefix())return (\n"
             context.indent()
-            result += "\(context.linePrefix())\(viewEmitter.emit(body))\n"
+            // A conditional or mapped root is a `{…}` expression, which needs an enclosing fragment
+            let root = viewEmitter.emit(body)
+            result += "\(context.linePrefix())\(root.hasPrefix("{") ? "<>\(root)</>" : root)\n"
             context.outdent()
             result += "\(context.linePrefix()));\n"
         }
