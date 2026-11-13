@@ -31,9 +31,7 @@ public struct ProjectSymbols {
         types.modelTypes = Set(symbols.models.keys)
         types.enumTypes = symbols.enums.mapValues(\.cases)
         for (decl, module) in structs where isView(decl) {
-            let props = decl.memberBlock.members.compactMap { FileLowerer.storedProp($0.decl) }
-                .map { IRClosureParameter(name: $0.name, type: types.typeScriptType($0.type)) }
-            symbols.views[decl.name.text] = (props, module)
+            symbols.views[decl.name.text] = (FileLowerer.declaredProps(decl, types: types), module)
         }
         return symbols
     }

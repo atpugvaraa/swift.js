@@ -272,7 +272,11 @@ public class ViewLowerer {
                 context.addDiagnostic("not yet supported: \(componentName) argument \(arg.trimmedDescription)", at: arg)
                 continue
             }
-            properties.append(IRProperty(name: label, value: exprLowerer.lower(arg.expression)))
+            if remaining[index].isBinding {
+                properties += lowerBindingArgument(arg.expression, name: label)
+            } else {
+                properties.append(IRProperty(name: label, value: exprLowerer.lower(arg.expression)))
+            }
             remaining.remove(at: index)
         }
         if let closure = callExpr.trailingClosure {
@@ -286,6 +290,26 @@ public class ViewLowerer {
             context.addDiagnostic("not yet supported: multiple trailing closures", at: callExpr.additionalTrailingClosures)
         }
         return IRViewNode(componentName: componentName, properties: properties, modifiers: [], children: [], statements: [])
+    }
+
+    /// A `$binding` passed to a child View's @Binding: the value plus a `setName` prop. A whole
+    /// variable passes its setter; a path (`$profile.size`) passes a setter that stores a value
+    /// or applies an updater function, so the child's functional updates still compose.
+    private func lowerBindingArgument(_ expr: ExprSyntax, name: String) -> [IRProperty] {
+        guard let binding = resolveBinding(expr) else { return [] }
+        let setter: IRExpression
+        if let rootSetter = binding.rootSetter {
+            setter = rootSetter
+        } else {
+            let resolved = IRExpression.ternary(
+                condition: .identifier("typeof next === \"function\""),
+                thenExpr: .functionCall(callee: .identifier("next"), arguments: [IRArgument(value: binding.value)]),
+                elseExpr: .identifier("next"))
+            setter = .closure(IRClosureExpression(
+                parameters: [IRClosureParameter(name: "next")], body: [.expression(binding.assign(resolved))]))
+        }
+        return [IRProperty(name: name, value: binding.value),
+                IRProperty(name: FileEmitter.setterName(name), value: setter)]
     }
 
     /// NavigationStack { content.navigationTitle("T") } -> NavigationStack (full window height)
@@ -345,29 +369,61 @@ public class ViewLowerer {
     /// The SwiftUI argument that takes a Binding, per component.
     private static let bindingProperty = ["TextField": "text", "SecureField": "text", "Toggle": "isOn"]
 
-    /// `$name` of a @State variable -> swiftuijs value/onChange props. Other bindings are reported.
-    private func lowerBinding(_ expr: ExprSyntax, for component: String) -> [IRProperty] {
-        guard let ref = expr.as(DeclReferenceExprSyntax.self), ref.baseName.text.hasPrefix("$"),
-              let symbol = context.lookupVariable(String(ref.baseName.text.dropFirst())),
-              symbol.kind == .stateVariable else {
-            context.addDiagnostic("not yet supported: binding \(expr.trimmedDescription)", at: expr)
-            return []
-        }
-        let name = symbol.name
-        let setter = IRExpression.identifier("set" + name.prefix(1).uppercased() + name.dropFirst())
+    /// A `$binding` expression resolved to the value it reads and how to write it.
+    struct ResolvedBinding {
+        /// Reads the current value, e.g. `profile.name`
+        let value: IRExpression
+        /// The bare React setter when the binding is a whole @State/@Binding variable
+        let rootSetter: IRExpression?
 
+        /// An expression that stores `newValue`; StateLoweringPass turns it into a setter call.
+        func assign(_ newValue: IRExpression) -> IRExpression {
+            .assignment(target: value, value: newValue)
+        }
+    }
+
+    /// `$name`, `$name.field` or `$name[i]`, rooted at a @State variable or @Binding prop of
+    /// this View. Other bindings (`.constant`, custom Binding(get:set:)) are reported.
+    func resolveBinding(_ expr: ExprSyntax) -> ResolvedBinding? {
+        func path(_ expr: ExprSyntax) -> IRExpression? {
+            if let ref = expr.as(DeclReferenceExprSyntax.self), ref.baseName.text.hasPrefix("$") {
+                let name = String(ref.baseName.text.dropFirst())
+                return context.mutableState.contains(name) ? .identifier(name) : nil
+            }
+            if let member = expr.as(MemberAccessExprSyntax.self), let base = member.base {
+                return path(base).map { .memberAccess(base: $0, member: member.declName.baseName.text, kind: .instance) }
+            }
+            if let sub = expr.as(SubscriptCallExprSyntax.self), let index = sub.arguments.first, sub.arguments.count == 1 {
+                return path(sub.calledExpression).map { .subscript(base: $0, index: exprLowerer.lower(index.expression)) }
+            }
+            return nil
+        }
+        guard let value = path(expr) else {
+            context.addDiagnostic("not yet supported: binding \(expr.trimmedDescription)", at: expr)
+            return nil
+        }
+        var rootSetter: IRExpression?
+        if case .identifier(let name) = value { rootSetter = .identifier(FileEmitter.setterName(name)) }
+        return ResolvedBinding(value: value, rootSetter: rootSetter)
+    }
+
+    /// A control's binding argument -> swiftuijs value/onChange props.
+    private func lowerBinding(_ expr: ExprSyntax, for component: String) -> [IRProperty] {
+        guard let binding = resolveBinding(expr) else { return [] }
+        let handler = { (parameter: String, newValue: IRExpression) in
+            IRExpression.closure(IRClosureExpression(
+                parameters: [IRClosureParameter(name: parameter)], body: [.expression(binding.assign(newValue))]))
+        }
         if component == "Toggle" {
             // swiftuijs Toggle: onChange(value: boolean)
-            return [IRProperty(name: "isOn", value: .identifier(name)), IRProperty(name: "onChange", value: setter)]
+            return [IRProperty(name: "isOn", value: binding.value),
+                    IRProperty(name: "onChange", value: binding.rootSetter ?? handler("value", .identifier("value")))]
         }
-        // swiftuijs TextField/SecureField: onChange(event) -> setter(event.target.value)
-        let newValue = IRExpression.memberAccess(
+        // swiftuijs TextField/SecureField: onChange(event) -> store event.target.value
+        let typed = IRExpression.memberAccess(
             base: .memberAccess(base: .identifier("e"), member: "target", kind: .instance),
             member: "value", kind: .instance)
-        let handler = IRExpression.closure(IRClosureExpression(
-            parameters: [IRClosureParameter(name: "e")],
-            body: [.expression(.functionCall(callee: setter, arguments: [IRArgument(value: newValue)]))]))
-        return [IRProperty(name: "value", value: .identifier(name)), IRProperty(name: "onChange", value: handler)]
+        return [IRProperty(name: "value", value: binding.value), IRProperty(name: "onChange", value: handler("e", typed))]
     }
 
     /// SwiftUI `Toggle("Label", isOn:)` shows the label leading and the switch trailing; swiftuijs

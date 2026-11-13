@@ -166,9 +166,12 @@ public class IRClosureExpression: BaseIRNode {
 public struct IRClosureParameter {
     public let name: String
     public let type: String?  // Optional type annotation
-    
-    public init(name: String, type: String? = nil) {
+    /// A View's `@Binding var`: passed as the value plus a `setName` prop
+    public var isBinding = false
+
+    public init(name: String, type: String? = nil, isBinding: Bool = false) {
         self.name = name
         self.type = type
+        self.isBinding = isBinding
     }
 }

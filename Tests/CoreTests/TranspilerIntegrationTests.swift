@@ -1051,4 +1051,51 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("not yet supported: switch pattern .idle where label.isEmpty"), "\(error)")
         }
     }
+
+    func testBindingPropsAndNestedBindings() throws {
+        let source = """
+            import SwiftUI
+
+            struct Profile {
+                var name = ""
+                var size = 14
+                var bold = false
+            }
+
+            struct Page: View {
+                @State private var profile = Profile()
+                @State private var total = 0
+
+                var body: some View {
+                    VStack {
+                        TextField("Name", text: $profile.name)
+                        Toggle("Bold", isOn: $profile.bold)
+                        Counter(count: $profile.size)
+                        Counter(count: $total)
+                    }
+                }
+            }
+
+            struct Counter: View {
+                @Binding var count: Int
+
+                var body: some View {
+                    Button("+") { count += 1 }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            "onChange={(e) => setProfile((profile) => ({ ...profile, name: e.target.value }))}",
+            "onChange={(value) => setProfile((profile) => ({ ...profile, bold: value }))}",
+            #"<Counter count={profile.size} setCount={(next) => setProfile((profile) => ({ ...profile, size: typeof next === "function" ? next(profile.size) : next }))} />"#,
+            "<Counter count={total} setCount={setTotal} />",
+            "export const Counter = ({ count, setCount }: { count: number; setCount: (value: number | ((current: number) => number)) => void }) => {",
+            "setCount((count) => count + 1);",
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+    }
 }

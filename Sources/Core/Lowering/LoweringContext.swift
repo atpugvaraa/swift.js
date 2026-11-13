@@ -19,6 +19,9 @@ public class LoweringContext {
     /// Props (stored properties set by the caller) of each View struct in the file, in order
     public var viewProps: [String: [IRClosureParameter]] = [:]
 
+    /// Names of the current View's @State variables and @Binding props (writes become setters)
+    public var mutableState: Set<String> = []
+
     /// Declared Swift types of the current View's state, props and method parameters, by name.
     /// Used where JS semantics differ by type (Int division).
     public var swiftTypes: [String: String] = [:]

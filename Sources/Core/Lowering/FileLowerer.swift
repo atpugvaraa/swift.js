@@ -86,9 +86,7 @@ public class FileLowerer {
         for statement in sourceFileSyntax.statements {
             if let structDecl = statement.item.as(StructDeclSyntax.self),
                context.componentRegistry.isComponent(structDecl.name.text) {
-                context.viewProps[structDecl.name.text] = structDecl.memberBlock.members.compactMap { member in
-                    Self.storedProp(member.decl).map { IRClosureParameter(name: $0.name, type: context.typeScriptType($0.type)) }
-                }
+                context.viewProps[structDecl.name.text] = Self.declaredProps(structDecl, types: context)
             }
         }
 
@@ -197,6 +195,14 @@ public class FileLowerer {
         var bodyNode: IRViewNode? = nil
         var stateVariables: [IRStateVariable] = []
         var declarations: [IRStatement] = []
+        // This View's mutable state: its @State variables (wherever declared) and @Binding props
+        context.mutableState = Set((context.viewProps[name] ?? []).filter(\.isBinding).map(\.name))
+        for member in structDecl.memberBlock.members {
+            if let varDecl = member.decl.as(VariableDeclSyntax.self), hasStateAttribute(varDecl.attributes),
+               let stateName = varDecl.bindings.first?.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
+                context.mutableState.insert(stateName)
+            }
+        }
         // Methods may be called from anywhere in the struct, including before their declaration.
         context.viewMethods = Set(structDecl.memberBlock.members.compactMap {
             $0.decl.as(FunctionDeclSyntax.self)?.name.text
@@ -231,6 +237,12 @@ public class FileLowerer {
                let binding = varDecl.bindings.first, let initial = binding.initializer?.value,
                let constant = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
                 declarations.append(.variableDeclaration(name: constant, isLet: true, value: exprLowerer.lower(initial)))
+                continue
+            }
+            if let binding = Self.bindingProp(member.decl) {  // in viewProps already
+                if context.typeScriptType(binding.type) == nil {
+                    context.addDiagnostic("not yet supported: @Binding type \(binding.type.trimmedDescription)", at: member)
+                }
                 continue
             }
             if let prop = Self.storedProp(member.decl) {
@@ -411,6 +423,27 @@ public class FileLowerer {
     }
 
     /// `let name: T` / `var name: T` without initializer or wrapper: a value the caller passes in.
+    /// A View's props in declaration order: stored properties and @Binding vars.
+    static func declaredProps(_ structDecl: StructDeclSyntax, types: LoweringContext) -> [IRClosureParameter] {
+        structDecl.memberBlock.members.compactMap { member in
+            if let binding = bindingProp(member.decl) {
+                return IRClosureParameter(name: binding.name, type: types.typeScriptType(binding.type), isBinding: true)
+            }
+            return storedProp(member.decl).map { IRClosureParameter(name: $0.name, type: types.typeScriptType($0.type)) }
+        }
+    }
+
+    /// `@Binding var name: T`
+    static func bindingProp(_ decl: DeclSyntax) -> (name: String, type: TypeSyntax)? {
+        guard let varDecl = decl.as(VariableDeclSyntax.self), varDecl.bindings.count == 1,
+              varDecl.attributes.count == 1,
+              varDecl.attributes.first?.as(AttributeSyntax.self)?.attributeName.as(IdentifierTypeSyntax.self)?.name.text == "Binding",
+              let binding = varDecl.bindings.first,
+              let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+              let type = binding.typeAnnotation?.type else { return nil }
+        return (name, type)
+    }
+
     static func storedProp(_ decl: DeclSyntax) -> (name: String, type: TypeSyntax)? {
         guard let varDecl = decl.as(VariableDeclSyntax.self), varDecl.attributes.isEmpty,
               varDecl.bindings.count == 1, let binding = varDecl.bindings.first,

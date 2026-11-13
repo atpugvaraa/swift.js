@@ -26,7 +26,9 @@ public class StateLoweringPass: CompilerPass {
     }
 
     private func lowerState(in component: IRComponent) {
+        // @Binding props are written through their `setName` prop, like state
         let stateVars = Set(component.stateVariables.map { $0.name })
+            .union(component.props.filter(\.isBinding).map(\.name))
         if stateVars.isEmpty { return }
         component.declarations = component.declarations.map { lowerStatement($0, stateVars) }
         if let body = component.body {

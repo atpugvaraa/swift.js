@@ -534,7 +534,7 @@ public class ExpressionLowerer {
     /// `todos`, `todos[i].done` … whose root is a @State variable.
     private func isStateRooted(_ expr: ExprSyntax) -> Bool {
         if let ref = expr.as(DeclReferenceExprSyntax.self) {
-            return context.lookupVariable(ref.baseName.text)?.kind == .stateVariable
+            return context.mutableState.contains(ref.baseName.text)
         }
         if let member = expr.as(MemberAccessExprSyntax.self), let base = member.base {
             return isStateRooted(base)

@@ -43,12 +43,23 @@ public final class FileEmitter {
         return sections.joined(separator: "\n\n")
     }
     
+    static func setterName(_ name: String) -> String {
+        "set" + name.prefix(1).uppercased() + name.dropFirst()
+    }
+
     public func emit(_ component: IRComponent) -> String {
         var result = ""
         // ({ title, onTap }: { title: string; onTap: () => void })
-        let params = component.props.isEmpty ? "" :
-            "{ \(component.props.map(\.name).joined(separator: ", ")) }: { "
-            + component.props.map { "\($0.name): \($0.type ?? "unknown")" }.joined(separator: "; ") + " }"
+        // A @Binding prop is the value plus a setter taking a value or an updater function
+        let props = component.props.flatMap { prop -> [(name: String, type: String)] in
+            let type = prop.type ?? "unknown"
+            guard prop.isBinding else { return [(prop.name, type)] }
+            return [(prop.name, type),
+                    (Self.setterName(prop.name), "(value: \(type) | ((current: \(type)) => \(type))) => void")]
+        }
+        let params = props.isEmpty ? "" :
+            "{ \(props.map(\.name).joined(separator: ", ")) }: { "
+            + props.map { "\($0.name): \($0.type)" }.joined(separator: "; ") + " }"
         if component.isDefaultExport {
             result += "export default function \(component.name)(\(params)) {\n"
         } else {
