@@ -68,6 +68,7 @@ public final class ComponentRegistry {
             ComponentDefinition(name: "TextField", kind: .runtimeView),
             ComponentDefinition(name: "Image", kind: .runtimeView),
             ComponentDefinition(name: "Divider", kind: .runtimeView),
+            ComponentDefinition(name: "Form", kind: .runtimeView, supportsChildren: true),
             ComponentDefinition(name: "List", kind: .runtimeView, supportsChildren: true),
             ComponentDefinition(name: "ForEach", kind: .runtimeView, supportsChildren: true),
             ComponentDefinition(name: "Section", kind: .runtimeView, supportsChildren: true),

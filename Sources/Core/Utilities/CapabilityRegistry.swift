@@ -131,6 +131,10 @@ public final class CapabilityRegistry {
             ("Toggle", ["label", "isOn"]),
             ("List", []),
             ("Image", ["systemName"]),
+            ("Form", []),
+            ("Section", ["header"]),
+            ("Divider", []),
+            ("Label", ["title", "systemImage"]),
             ("NavigationStack", []),
         ]
         for (name, properties) in components {

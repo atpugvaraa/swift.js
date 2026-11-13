@@ -34,6 +34,9 @@ public class ViewLowerer {
         if componentName == "Image" {
             return lowerImage(callExpr)
         }
+        if componentName == "Label" {
+            return lowerLabel(callExpr)
+        }
         // Validate runtime capabilities
         let isRuntimeView = context.componentRegistry.definition(for: componentName)?.kind == .runtimeView
         let isSupported = context.capabilityRegistry.supportsComponent(componentName)
@@ -61,6 +64,7 @@ public class ViewLowerer {
                 case "Button" where index == 0: propName = "title"
                 case "TextField" where index == 0, "SecureField" where index == 0: propName = "placeholder"
                 case "Toggle" where index == 0: propName = "label"
+                case "Section" where index == 0: propName = "header"
                 default: propName = "arg\(index)"
                 }
             }
@@ -115,6 +119,17 @@ public class ViewLowerer {
         }
         if componentName == "NavigationStack" {
             return lowerNavigationStack(children)
+        }
+        if componentName == "Section" {
+            // Section("Title") { … }: the title is a Text header; header: takes a view already
+            properties = properties.map { property in
+                if property.name == "header", !property.value.isView {
+                    context.markComponentUsed("Text")
+                    let text = IRViewNode(componentName: "Text", properties: [IRProperty(name: "content", value: property.value)])
+                    return IRProperty(name: "header", value: .view(text))
+                }
+                return property
+            }
         }
         if componentName == "List" {
             // SwiftUI's List takes all the width offered, even inside a leading-aligned stack
@@ -342,28 +357,47 @@ public class ViewLowerer {
             context.addDiagnostic("not yet supported: Image form (only Image(systemName:))", at: callExpr)
             return nil
         }
-        func icon(_ expr: ExprSyntax) -> IRViewNode? {
-            guard let literal = expr.as(StringLiteralExprSyntax.self), literal.segments.count == 1,
-                  let name = literal.segments.first?.as(StringSegmentSyntax.self)?.content.text else {
-                context.addDiagnostic("not yet supported: non-literal SF Symbol name", at: expr)
-                return nil
-            }
-            guard let component = SFSymbols.lucideIcon(for: name) else {
-                context.addDiagnostic("not yet supported: SF Symbol \"\(name)\" (no icon mapping yet)", at: expr)
-                return nil
-            }
-            context.usedIcons.insert(component)
-            return IRViewNode(componentName: component, properties: [
-                IRProperty(name: "size", value: .stringLiteral("1em")),
-                IRProperty(name: "aria-hidden", value: .boolLiteral(true)),
-            ])
-        }
         if let ternary = arg.expression.as(TernaryExprSyntax.self) {
             guard let thenIcon = icon(ternary.thenExpression), let elseIcon = icon(ternary.elseExpression) else { return nil }
             return IRConditionalViewNode(condition: exprLowerer.lower(ternary.condition),
                                          thenViews: [thenIcon], elseViews: [elseIcon])
         }
         return icon(arg.expression)
+    }
+
+    /// The Lucide icon for a literal SF Symbol name; unknown or computed names are reported.
+    private func icon(_ expr: ExprSyntax) -> IRViewNode? {
+        guard let literal = expr.as(StringLiteralExprSyntax.self), literal.segments.count == 1,
+              let name = literal.segments.first?.as(StringSegmentSyntax.self)?.content.text else {
+            context.addDiagnostic("not yet supported: non-literal SF Symbol name", at: expr)
+            return nil
+        }
+        guard let component = SFSymbols.lucideIcon(for: name) else {
+            context.addDiagnostic("not yet supported: SF Symbol \"\(name)\" (no icon mapping yet)", at: expr)
+            return nil
+        }
+        context.usedIcons.insert(component)
+        return IRViewNode(componentName: component, properties: [
+            IRProperty(name: "size", value: .stringLiteral("1em")),
+            IRProperty(name: "aria-hidden", value: .boolLiteral(true)),
+        ])
+    }
+
+    /// Label("Title", systemImage: "star") -> <Label title="Title" icon={<StarIcon />} />
+    private func lowerLabel(_ callExpr: FunctionCallExprSyntax) -> IRViewNode? {
+        let args = Array(callExpr.arguments)
+        guard args.count == 2, args[0].label == nil, args[1].label?.text == "systemImage",
+              callExpr.trailingClosure == nil, let iconNode = icon(args[1].expression) else {
+            if !(args.count == 2 && args[1].label?.text == "systemImage") {
+                context.addDiagnostic("not yet supported: Label form (only Label(_:systemImage:))", at: callExpr)
+            }
+            return nil
+        }
+        context.markComponentUsed("Label")
+        return IRViewNode(componentName: "Label", properties: [
+            IRProperty(name: "title", value: exprLowerer.lower(args[0].expression)),
+            IRProperty(name: "icon", value: .view(iconNode)),
+        ])
     }
 
     /// The SwiftUI argument that takes a Binding, per component.

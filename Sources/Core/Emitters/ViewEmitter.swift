@@ -29,6 +29,11 @@ public final class ViewEmitter {
 
         // 1. Process Properties (e.g., content, label)
         for property in view.properties {
+            // A view passed as a prop (Section header, Label icon) is JSX
+            if case .view(let node) = property.value {
+                attributes.append("\(property.name)={\(emitAsExpression(node))}")
+                continue
+            }
             let value = exprEngine.emit(property.value, context: IRExpressionContext(isProperty: true))
             // @swiftuijs/ui takes Text content and Button titles as JSX children.
             if Self.isChildLabel(property.name, on: view.componentName) {

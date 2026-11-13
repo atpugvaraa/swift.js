@@ -175,3 +175,10 @@ public struct IRClosureParameter {
         self.isBinding = isBinding
     }
 }
+
+extension IRExpression {
+    var isView: Bool {
+        if case .view = self { return true }
+        return false
+    }
+}

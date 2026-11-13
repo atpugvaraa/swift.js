@@ -1098,4 +1098,38 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
         }
     }
+
+    func testFormSectionDividerAndLabel() throws {
+        let source = """
+            import SwiftUI
+
+            struct Page: View {
+                var body: some View {
+                    Form {
+                        Section("Account") {
+                            Label("Signed in", systemImage: "person")
+                        }
+                        Divider()
+                        Section(header: Text("About").bold()) {
+                            Text("v1")
+                        }
+                    }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            "<Form>",
+            "<Section header={<Text>\n{\"Account\"}\n</Text>}>",
+            #"<Label title={"Signed in"} icon={<UserIcon size={"1em"} aria-hidden={true} />} />"#,
+            "<Divider />",
+            "<Section header={<Text style={{ fontWeight: 700 }}>",
+            "import { Divider, Form, Label, Section, Text } from '@swiftuijs/ui';",
+            "import { UserIcon } from 'lucide-react';",
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+    }
 }
