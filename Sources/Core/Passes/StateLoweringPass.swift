@@ -31,6 +31,8 @@ public class StateLoweringPass: CompilerPass {
             .union(component.props.filter(\.isBinding).map(\.name))
         if stateVars.isEmpty { return }
         component.declarations = component.declarations.map { lowerStatement($0, stateVars) }
+        component.onAppear = lowerBody(component.onAppear, stateVars)
+        component.onDisappear = lowerBody(component.onDisappear, stateVars)
         if let body = component.body {
             lowerView(body, stateVars)
         }

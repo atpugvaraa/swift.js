@@ -313,6 +313,18 @@ public class FileLowerer {
         }
         // A View that sets its own .navigationTitle (outside a NavigationStack) is a page:
         // its body renders inside a StandardPage carrying the title.
+        // .onAppear / .onDisappear on the root run when the component mounts / unmounts
+        var lifecycle: [String: [IRStatement]] = [:]
+        if let root = bodyNode {
+            for event in ["onAppear", "onDisappear"] {
+                if case .closure(let action)? = ViewLowerer.takeAttribute(event, from: root) {
+                    lifecycle[event] = action.body
+                }
+                if ViewLowerer.containsAttribute(event, in: root) {
+                    context.addDiagnostic("not yet supported: .\(event) below the root view of \(name)")
+                }
+            }
+        }
         if let root = bodyNode, root.componentName != "NavigationStack", context.pageViews.contains(name),
            let title = ViewLowerer.takeNavigationTitle(from: root) {
             let page = viewLowerer.standardPage(id: name, [root])
@@ -325,7 +337,8 @@ public class FileLowerer {
             body: bodyNode,
             isDefaultExport: name == context.routeView,
             declarations: declarations
-        ).withProps(context.viewProps[name] ?? [])
+        ).withProps(context.viewProps[name] ?? []).withLifecycle(
+            onAppear: lifecycle["onAppear"] ?? [], onDisappear: lifecycle["onDisappear"] ?? [])
     }
     
     /// Lowers a view body that is a single view expression. Several statements (an implicit

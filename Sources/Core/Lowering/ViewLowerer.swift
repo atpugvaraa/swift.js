@@ -361,19 +361,37 @@ public class ViewLowerer {
 
     /// Removes a `.navigationTitle` modifier from `view` and returns its title.
     static func takeNavigationTitle(from view: IRViewNode) -> IRExpression? {
+        takeAttribute("navigationTitle", from: view)
+    }
+
+    /// Removes a modifier that lowered to the `name` attribute (e.g. .navigationTitle,
+    /// .onAppear) from `view` and returns its value.
+    static func takeAttribute(_ name: String, from view: IRViewNode) -> IRExpression? {
         if view.componentName.isEmpty, type(of: view) == IRViewNode.self, let presented = view.children.first {
-            return takeNavigationTitle(from: presented)  // a view with a sheet/alert attached
+            return takeAttribute(name, from: presented)  // a view with a sheet/alert attached
         }
         for modifier in view.modifiers {
             if let index = modifier.effects.firstIndex(where: {
-                if case .attribute("navigationTitle", _) = $0 { return true }
+                if case .attribute(name, _) = $0 { return true }
                 return false
-            }), case .attribute(_, let title) = modifier.effects[index] {
+            }), case .attribute(_, let value) = modifier.effects[index] {
                 modifier.effects.remove(at: index)
-                return title
+                return value
             }
         }
         return nil
+    }
+
+    /// Whether any view in the tree still carries the `name` attribute.
+    static func containsAttribute(_ name: String, in view: IRViewNode) -> Bool {
+        let own = view.modifiers.contains { $0.effects.contains {
+            if case .attribute(name, _) = $0 { return true }
+            return false
+        } }
+        var children = view.children
+        if let conditional = view as? IRConditionalViewNode { children += conditional.thenViews + (conditional.elseViews ?? []) }
+        if let forEach = view as? IRForEachViewNode { children.append(forEach.content) }
+        return own || children.contains { containsAttribute(name, in: $0) }
     }
 
     /// NavigationLink("Title") { Destination }, NavigationLink(destination: D) { Label }, or

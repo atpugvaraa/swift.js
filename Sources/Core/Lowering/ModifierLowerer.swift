@@ -12,6 +12,7 @@ public class ModifierLowerer {
         "padding", "font", "bold", "fontWeight", "foregroundColor", "foregroundStyle",
         "background", "opacity", "cornerRadius", "frame",
         "strikethrough", "underline", "italic", "disabled", "onTapGesture", "navigationTitle",
+        "onAppear", "onDisappear",
     ]
 
     public init(context: LoweringContext, exprLowerer: ExpressionLowerer) {
@@ -51,6 +52,12 @@ public class ModifierLowerer {
         switch name {
         case "disabled" where args.count == 1 && args[0].label == nil && call.trailingClosure == nil:
             return [.attribute(name: "disabled", value: exprLowerer.lower(args[0].expression))]
+        case "onAppear", "onDisappear":
+            // Moved into the component's mount effect by FileLowerer (root views only)
+            let action = call.trailingClosure.map(ExprSyntax.init)
+                ?? args.first(where: { $0.label?.text == "perform" })?.expression
+            guard let action, args.allSatisfy({ $0.label?.text == "perform" }) else { return nil }
+            return [.attribute(name: name, value: exprLowerer.lower(action))]
         case "navigationTitle" where args.count == 1 && args[0].label == nil:
             // Moved onto the enclosing NavigationStack's StandardPage by ViewLowerer
             return [.attribute(name: "navigationTitle", value: exprLowerer.lower(args[0].expression))]

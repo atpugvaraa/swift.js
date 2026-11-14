@@ -1297,4 +1297,38 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
         }
     }
+
+    func testOnAppearRunsInAMountEffect() throws {
+        let source = """
+            import SwiftUI
+
+            struct Page: View {
+                @State private var loaded = false
+                @State private var log = ""
+
+                var body: some View {
+                    Text(loaded ? "Loaded" : "Loading")
+                        .padding()
+                        .onAppear { loaded = true }
+                        .onDisappear { log = "gone" }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            "import { useEffect, useState } from 'react';",
+            "useEffect(() => {\n    setLoaded(true);\n    return () => {\n      setLog(\"gone\");\n    };\n  }, []);",
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+        XCTAssertFalse(output.contains("onAppear="), output)
+
+        let nested = source.replacingOccurrences(of: "Text(loaded ? \"Loaded\" : \"Loading\")",
+                                                 with: "VStack { Text(\"x\").onAppear { loaded = true } }")
+        XCTAssertThrowsError(try Transpiler().transpile(nested)) { error in
+            XCTAssertTrue("\(error)".contains("not yet supported: .onAppear below the root view of Page"), "\(error)")
+        }
+    }
 }

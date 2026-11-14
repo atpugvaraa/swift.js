@@ -56,6 +56,9 @@ public class IRComponent: BaseIRNode {
     public var declarations: [IRStatement]
     /// Stored properties set by the caller (`let title: String`), emitted as typed React props
     public var props: [IRClosureParameter] = []
+    /// `.onAppear` / `.onDisappear` actions of the body's root, run in a mount effect
+    public var onAppear: [IRStatement] = []
+    public var onDisappear: [IRStatement] = []
 
     public init(
         name: String,
@@ -108,6 +111,12 @@ extension IRComponent {
     /// Sets the component's props and returns it, for building in one expression.
     func withProps(_ props: [IRClosureParameter]) -> IRComponent {
         self.props = props
+        return self
+    }
+
+    func withLifecycle(onAppear: [IRStatement], onDisappear: [IRStatement]) -> IRComponent {
+        self.onAppear = onAppear
+        self.onDisappear = onDisappear
         return self
     }
 }

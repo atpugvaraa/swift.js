@@ -19,11 +19,10 @@ public final class FileEmitter {
         
         // SwiftUI views are interactive (handlers, state), so every generated module is a
         // client component; a server component would reject event handler props.
-        if file.components.contains(where: { !$0.stateVariables.isEmpty }) {
-            sections.append("'use client';\nimport { useState } from 'react';")
-        } else {
-            sections.append("'use client';")
-        }
+        var hooks: [String] = []
+        if file.components.contains(where: { !$0.onAppear.isEmpty || !$0.onDisappear.isEmpty }) { hooks.append("useEffect") }
+        if file.components.contains(where: { !$0.stateVariables.isEmpty }) { hooks.append("useState") }
+        sections.append("'use client';" + (hooks.isEmpty ? "" : "\nimport { \(hooks.joined(separator: ", ")) } from 'react';"))
         
         // Imports
         for imp in file.imports where !imp.items.isEmpty {
@@ -77,6 +76,22 @@ public final class FileEmitter {
         // Computed properties and methods
         for declaration in component.declarations {
             result += statementEmitter.emit(declaration) + "\n"
+        }
+
+        // .onAppear / .onDisappear: a mount effect and its cleanup
+        if !component.onAppear.isEmpty || !component.onDisappear.isEmpty {
+            result += "\(context.linePrefix())useEffect(() => {\n"
+            context.indent()
+            for statement in component.onAppear { result += statementEmitter.emit(statement) + "\n" }
+            if !component.onDisappear.isEmpty {
+                result += "\(context.linePrefix())return () => {\n"
+                context.indent()
+                for statement in component.onDisappear { result += statementEmitter.emit(statement) + "\n" }
+                context.outdent()
+                result += "\(context.linePrefix())};\n"
+            }
+            context.outdent()
+            result += "\(context.linePrefix())}, []);\n"
         }
 
         // Component Body
