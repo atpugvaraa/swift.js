@@ -38,6 +38,10 @@ public class FileLowerer {
             context.enumTypes[name] = enumeration.cases
             context.externalModules[name] = enumeration.module
         }
+        context.pageViews = project.pageViews
+        for decl in parsed.statements.compactMap({ $0.item.as(StructDeclSyntax.self) }) where ProjectSymbols.setsNavigationTitle(decl) {
+            context.pageViews.insert(decl.name.text)
+        }
         for decl in parsed.statements.compactMap({ $0.item.as(EnumDeclSyntax.self) }) {
             context.enumTypes[decl.name.text] = ProjectSymbols.enumCases(decl)
         }
@@ -306,6 +310,14 @@ public class FileLowerer {
                     }
                 }
             }
+        }
+        // A View that sets its own .navigationTitle (outside a NavigationStack) is a page:
+        // its body renders inside a StandardPage carrying the title.
+        if let root = bodyNode, root.componentName != "NavigationStack", context.pageViews.contains(name),
+           let title = ViewLowerer.takeNavigationTitle(from: root) {
+            let page = viewLowerer.standardPage(id: name, [root])
+            page.properties.append(IRProperty(name: "navigationTitle", value: title))
+            bodyNode = page
         }
         return IRComponent(
             name: name,

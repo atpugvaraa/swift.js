@@ -40,6 +40,9 @@ public class ViewLowerer {
         if componentName == "Picker" {
             return lowerPicker(callExpr)
         }
+        if componentName == "NavigationLink" {
+            return lowerNavigationLink(callExpr)
+        }
         if componentName == "Slider" || componentName == "Stepper" {
             return lowerRangeControl(callExpr, component: componentName)
         }
@@ -336,23 +339,70 @@ public class ViewLowerer {
     /// NavigationStack { content.navigationTitle("T") } -> NavigationStack (full window height)
     /// > StandardPage(navigationTitle: "T") > content, the swiftuijs page structure.
     private func lowerNavigationStack(_ children: [IRViewNode]) -> IRViewNode {
-        var pageProperties = [IRProperty(name: "id", value: .stringLiteral("root"))]
-        for child in children {
-            for modifier in child.modifiers {
-                if let index = modifier.effects.firstIndex(where: {
-                    if case .attribute("navigationTitle", _) = $0 { return true }
-                    return false
-                }), case .attribute(_, let title) = modifier.effects[index] {
-                    modifier.effects.remove(at: index)
-                    pageProperties.append(IRProperty(name: "navigationTitle", value: title))
-                }
-            }
-        }
-        context.markComponentUsed("StandardPage")
-        let page = IRViewNode(componentName: "StandardPage", properties: pageProperties, children: children)
+        let page = standardPage(id: "root", children)
         let fullHeight = IRModifier(name: "frame", arguments: [])
         fullHeight.effects = [.style(key: "height", value: .stringLiteral("100dvh"))]
         return IRViewNode(componentName: "NavigationStack", modifiers: [fullHeight], children: [page])
+    }
+
+    /// A swiftuijs StandardPage around `children`, with a `.navigationTitle` on one of them moved
+    /// onto the page (where swiftuijs renders the navigation bar).
+    func standardPage(id: String, _ children: [IRViewNode]) -> IRViewNode {
+        var pageProperties = [IRProperty(name: "id", value: .stringLiteral(id))]
+        for child in children {
+            if let title = Self.takeNavigationTitle(from: child) {
+                pageProperties.append(IRProperty(name: "navigationTitle", value: title))
+            }
+        }
+        context.markComponentUsed("StandardPage")
+        return IRViewNode(componentName: "StandardPage", properties: pageProperties, children: children)
+    }
+
+    /// Removes a `.navigationTitle` modifier from `view` and returns its title.
+    static func takeNavigationTitle(from view: IRViewNode) -> IRExpression? {
+        for modifier in view.modifiers {
+            if let index = modifier.effects.firstIndex(where: {
+                if case .attribute("navigationTitle", _) = $0 { return true }
+                return false
+            }), case .attribute(_, let title) = modifier.effects[index] {
+                modifier.effects.remove(at: index)
+                return title
+            }
+        }
+        return nil
+    }
+
+    /// NavigationLink("Title") { Destination }, NavigationLink(destination: D) { Label }, or
+    /// NavigationLink { Destination } label: { Label } -> swiftuijs NavigationLink whose
+    /// destination renders a page. A View that sets its own .navigationTitle is already a page.
+    private func lowerNavigationLink(_ callExpr: FunctionCallExprSyntax) -> IRViewNode? {
+        let args = Array(callExpr.arguments)
+        var destination: [IRViewNode] = []
+        var label: [IRViewNode] = []
+        if args.count == 1, args[0].label == nil, let content = callExpr.trailingClosure {
+            label = [IRViewNode(componentName: "Text", properties: [IRProperty(name: "content", value: exprLowerer.lower(args[0].expression))])]
+            context.markComponentUsed("Text")
+            destination = lowerViewContent(content.statements, in: "NavigationLink")
+        } else if args.count == 1, args[0].label?.text == "destination", let content = callExpr.trailingClosure {
+            destination = lowerViewExpression(args[0].expression).map { [$0] } ?? []
+            label = lowerViewContent(content.statements, in: "NavigationLink")
+        } else if args.isEmpty, let content = callExpr.trailingClosure,
+                  let labelClosure = callExpr.additionalTrailingClosures.first, labelClosure.label.text == "label" {
+            destination = lowerViewContent(content.statements, in: "NavigationLink")
+            label = lowerViewContent(labelClosure.closure.statements, in: "NavigationLink")
+        } else {
+            context.addDiagnostic("not yet supported: NavigationLink form", at: callExpr)
+            return nil
+        }
+        guard !destination.isEmpty else { return nil }
+
+        context.navigationPageCount += 1
+        let isOwnPage = destination.count == 1 && context.pageViews.contains(destination[0].componentName)
+        let page = isOwnPage ? destination[0] : standardPage(id: "page-\(context.navigationPageCount)", destination)
+        context.markComponentUsed("NavigationLink")
+        return IRViewNode(componentName: "NavigationLink",
+                          properties: [IRProperty(name: "destination", value: .view(page))],
+                          children: label)
     }
 
     /// Image(systemName: "star") -> <StarIcon /> from lucide-react, sized like the text around it.

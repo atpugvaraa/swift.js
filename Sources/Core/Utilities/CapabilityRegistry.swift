@@ -134,6 +134,7 @@ public final class CapabilityRegistry {
             ("Form", []),
             ("Slider", []),
             ("Picker", []),
+            ("NavigationLink", []),
             ("Stepper", []),
             ("Section", ["header"]),
             ("Divider", []),

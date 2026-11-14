@@ -1208,4 +1208,50 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
         }
     }
+
+    func testNavigationLinkPushesPages() throws {
+        let source = """
+            import SwiftUI
+
+            struct Page: View {
+                @State private var name = "Ada"
+
+                var body: some View {
+                    NavigationStack {
+                        VStack {
+                            NavigationLink("Profile") {
+                                ProfileView(name: name)
+                            }
+                            NavigationLink("Inline") {
+                                Text("Inline page").navigationTitle("Inline")
+                            }
+                            NavigationLink(destination: Text("Plain")) {
+                                Label("Plain", systemImage: "star")
+                            }
+                        }
+                        .navigationTitle("Home")
+                    }
+                }
+            }
+
+            struct ProfileView: View {
+                let name: String
+                var body: some View {
+                    Text(name).navigationTitle(name)
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            #"<StandardPage id={"root"} navigationTitle={"Home"}>"#,
+            "<NavigationLink destination={() => (<ProfileView name={name} />)}>",
+            #"<NavigationLink destination={() => (<StandardPage id={"page-2"} navigationTitle={"Inline"}>"#,
+            #"<StandardPage id={"page-3"}>"#,
+            #"<StandardPage id={"ProfileView"} navigationTitle={name}>"#,
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+    }
 }

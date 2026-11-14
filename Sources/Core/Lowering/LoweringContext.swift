@@ -19,6 +19,11 @@ public class LoweringContext {
     /// Props (stored properties set by the caller) of each View struct in the file, in order
     public var viewProps: [String: [IRClosureParameter]] = [:]
 
+    /// Views whose body sets .navigationTitle: they render their own StandardPage
+    public var pageViews: Set<String> = []
+    /// Counter for unique ids of NavigationLink destination pages in this file
+    public var navigationPageCount = 0
+
     /// Names of the current View's @State variables and @Binding props (writes become setters)
     public var mutableState: Set<String> = []
 

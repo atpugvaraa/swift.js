@@ -31,7 +31,10 @@ public final class ViewEmitter {
         for property in view.properties {
             // A view passed as a prop (Section header, Label icon) is JSX
             if case .view(let node) = property.value {
-                attributes.append("\(property.name)={\(emitAsExpression(node))}")
+                // A NavigationLink destination is a component swiftuijs renders when pushed
+                let jsx = emitAsExpression(node)
+                attributes.append(property.name == "destination"
+                    ? "\(property.name)={() => (\(jsx))}" : "\(property.name)={\(jsx)}")
                 continue
             }
             let value = exprEngine.emit(property.value, context: IRExpressionContext(isProperty: true))
