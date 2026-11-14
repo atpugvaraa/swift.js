@@ -70,6 +70,10 @@ public class ExpressionEmissionEngine {
             let emitted = pairs.map { "\"\($0.0)\": \(emit($0.1, context: context.with(precedence: 0)))" }.joined(separator: ", ")
             return "{ \(emitted) }"
             
+        case .castToTypeOf(let value, let reference):
+            let result = "\(emit(value, context: context.with(precedence: 18))) as typeof \(emit(reference, context: context.with(precedence: 18)))"
+            return wrapInParentheses(result, if: context.precedence > 0)
+
         case .objectSpread(let base, let overrides):
             let fields = overrides.map { "\($0.0): \(emit($0.1, context: context.with(precedence: 0)))" }
             return "{ ...\(emit(base, context: context.with(precedence: 0))), \(fields.joined(separator: ", ")) }"

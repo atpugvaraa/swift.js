@@ -1168,4 +1168,44 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue("\(error)".contains("not yet supported: Stepper range 8..<24"), "\(error)")
         }
     }
+
+    func testPickerBuildsOptions() throws {
+        let source = """
+            import SwiftUI
+
+            enum Theme: String, CaseIterable, Identifiable {
+                case light, dark
+                var id: String { rawValue }
+            }
+
+            struct Page: View {
+                @State private var theme: Theme = .light
+                @State private var size = 2
+
+                var body: some View {
+                    VStack {
+                        Picker("Theme", selection: $theme) {
+                            ForEach(Theme.allCases) { option in
+                                Text(option.rawValue)
+                            }
+                        }
+                        Picker("Size", selection: $size) {
+                            Text("Small").tag(1)
+                            Text("Medium").tag(2)
+                        }
+                    }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            #"<Picker aria-label={"Theme"} selection={theme} onSelectionChange={(value) => setTheme(value as typeof theme)} options={Theme.allCases.map((option) => ({ "value": option, "label": option }))} />"#,
+            #"options={[{ "value": 1, "label": "Small" }, { "value": 2, "label": "Medium" }]}"#,
+            "setSize(value as typeof size)",
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+    }
 }

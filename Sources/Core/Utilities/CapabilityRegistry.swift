@@ -133,6 +133,7 @@ public final class CapabilityRegistry {
             ("Image", ["systemName"]),
             ("Form", []),
             ("Slider", []),
+            ("Picker", []),
             ("Stepper", []),
             ("Section", ["header"]),
             ("Divider", []),

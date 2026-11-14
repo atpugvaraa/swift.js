@@ -37,6 +37,9 @@ public class ViewLowerer {
         if componentName == "Label" {
             return lowerLabel(callExpr)
         }
+        if componentName == "Picker" {
+            return lowerPicker(callExpr)
+        }
         if componentName == "Slider" || componentName == "Stepper" {
             return lowerRangeControl(callExpr, component: componentName)
         }
@@ -489,6 +492,78 @@ public class ViewLowerer {
                 IRViewNode(componentName: "Spacer"),
                 control,
             ])
+    }
+
+    /// Picker("Label", selection: $x) { Text("A").tag(a) … } or { ForEach(items) { Text(…).tag(…) } }
+    /// -> a labeled row with swiftuijs's Picker (a native select) and its `options` array.
+    private func lowerPicker(_ callExpr: FunctionCallExprSyntax) -> IRViewNode? {
+        let args = Array(callExpr.arguments)
+        guard args.count == 2, args[0].label == nil, args[1].label?.text == "selection",
+              let content = callExpr.trailingClosure, callExpr.additionalTrailingClosures.isEmpty,
+              let binding = resolveBinding(args[1].expression) else {
+            if !(args.count == 2 && args[1].label?.text == "selection") {
+                context.addDiagnostic("not yet supported: Picker form (only Picker(_:selection:) { … })", at: callExpr)
+            }
+            return nil
+        }
+
+        // Options: static `Text(label).tag(value)` rows, or one ForEach of them
+        var options: IRExpression
+        let items = Array(content.statements)
+        if items.count == 1,
+           let forEach = (items[0].item.as(ExpressionStmtSyntax.self)?.expression ?? items[0].item.as(ExprSyntax.self))?
+            .as(FunctionCallExprSyntax.self),
+           forEach.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "ForEach" {
+            guard let data = forEach.arguments.first?.expression, forEach.arguments.count == 1,
+                  let row = forEach.trailingClosure, let parameter = forEachParameter(row), row.statements.count == 1,
+                  let rowExpr = (row.statements.first?.item.as(ExpressionStmtSyntax.self)?.expression
+                                 ?? row.statements.first?.item.as(ExprSyntax.self)),
+                  let option = pickerOption(rowExpr, defaultValue: .identifier(parameter)) else {
+                context.addDiagnostic("not yet supported: Picker content", at: content)
+                return nil
+            }
+            options = .functionCall(
+                callee: .memberAccess(base: exprLowerer.lower(data), member: "map", kind: .instance),
+                arguments: [IRArgument(value: .closure(IRClosureExpression(
+                    parameters: [IRClosureParameter(name: parameter)], body: [.expression(option)])))])
+        } else {
+            var rows: [IRExpression] = []
+            for item in items {
+                guard let rowExpr = item.item.as(ExpressionStmtSyntax.self)?.expression ?? item.item.as(ExprSyntax.self),
+                      let option = pickerOption(rowExpr, defaultValue: nil) else {
+                    context.addDiagnostic("not yet supported: Picker row \(item.trimmedDescription)", at: item)
+                    return nil
+                }
+                rows.append(option)
+            }
+            options = .array(rows)
+        }
+
+        // The select reports string | number; store it back as the bound value's type
+        let newValue = IRExpression.castToTypeOf(.identifier("value"), reference: binding.value)
+        let onChange = IRExpression.closure(IRClosureExpression(
+            parameters: [IRClosureParameter(name: "value")], body: [.expression(binding.assign(newValue))]))
+        context.markComponentUsed("Picker")
+        let picker = IRViewNode(componentName: "Picker", properties: [
+            IRProperty(name: "selection", value: binding.value),
+            IRProperty(name: "onSelectionChange", value: onChange),
+            IRProperty(name: "options", value: options),
+        ])
+        return labeledRow(exprLowerer.lower(args[0].expression), control: picker)
+    }
+
+    /// `Text(label).tag(value)` -> `{ value, label }`; without `.tag` (ForEach rows) the item.
+    private func pickerOption(_ expr: ExprSyntax, defaultValue: IRExpression?) -> IRExpression? {
+        var textCall = expr.as(FunctionCallExprSyntax.self)
+        var value = defaultValue
+        if let call = textCall, let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+           member.declName.baseName.text == "tag", call.arguments.count == 1, let base = member.base {
+            value = exprLowerer.lower(call.arguments.first!.expression)
+            textCall = base.as(FunctionCallExprSyntax.self)
+        }
+        guard let value, let text = textCall, text.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Text",
+              text.arguments.count == 1, let label = text.arguments.first, label.label == nil else { return nil }
+        return .dictionary([("value", value), ("label", exprLowerer.lower(label.expression))])
     }
 
     /// Slider(value: $x, in: 0...1, step: 0.1) and Stepper("Label", value: $n, in: 1...10, step: 1)

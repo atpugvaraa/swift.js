@@ -22,6 +22,8 @@ public indirect enum IRExpression {
     case dictionary([(String, IRExpression)])
     /// `{ ...base, key: value }`
     case objectSpread(base: IRExpression, overrides: [(String, IRExpression)])
+    /// `value as typeof reference`: narrows a DOM-typed value back to the Swift value's type
+    case castToTypeOf(IRExpression, reference: IRExpression)
     case tuple([IRExpression])
     
     // MARK: - Operations

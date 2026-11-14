@@ -327,6 +327,7 @@ public class StateLoweringPass: CompilerPass {
         case .assignment(let t, let v), .augmentedAssignment(let t, _, let v): return check(t) || check(v)
         case .array(let es): return es.contains(where: check)
         case .objectSpread(let b, let o): return check(b) || o.contains { check($0.1) }
+        case .castToTypeOf(let v, _): return check(v)  // `typeof x` is compile-time only
         case .interpolatedString(let parts):
             return parts.contains { if case .expression(let e) = $0 { return check(e) }; return false }
         case .closure(let c):
