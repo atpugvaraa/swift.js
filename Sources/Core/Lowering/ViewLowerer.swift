@@ -104,8 +104,9 @@ public class ViewLowerer {
                         "not yet supported: alignment \(arg.expression.trimmedDescription)", at: arg.expression)
                 }
             }
-            // Button(action: { … }) -> onClick
-            let emittedName = componentName == "Button" && propName == "action" ? "onClick" : propName
+            // Button(action: { … }) -> onClick; Button(role: .destructive) -> buttonRole
+            let emittedName = componentName == "Button" && propName == "action" ? "onClick"
+                : componentName == "Button" && propName == "role" ? "buttonRole" : propName
             properties.append(IRProperty(name: emittedName, value: value))
         }
         
@@ -360,6 +361,9 @@ public class ViewLowerer {
 
     /// Removes a `.navigationTitle` modifier from `view` and returns its title.
     static func takeNavigationTitle(from view: IRViewNode) -> IRExpression? {
+        if view.componentName.isEmpty, type(of: view) == IRViewNode.self, let presented = view.children.first {
+            return takeNavigationTitle(from: presented)  // a view with a sheet/alert attached
+        }
         for modifier in view.modifiers {
             if let index = modifier.effects.firstIndex(where: {
                 if case .attribute("navigationTitle", _) = $0 { return true }
@@ -700,8 +704,17 @@ public class ViewLowerer {
         // box order (padding, frame, background, cornerRadius) and set each property once.
         var styledKeys: Set<String> = []
         var lastRank = 0
+        var presented: [IRViewNode] = []  // sheets and alerts attached to this view
         for i in stride(from: modifierStack.count - 1, through: 0, by: -1) {
             let modifierCall = modifierStack[i]
+
+            let modifierName = modifierCall.calledExpression.as(MemberAccessExprSyntax.self)?.declName.baseName.text
+            if modifierName == "sheet" || modifierName == "alert" {
+                if let node = modifierName == "sheet" ? lowerSheet(modifierCall) : lowerAlert(modifierCall) {
+                    presented.append(node)
+                }
+                continue
+            }
             
             if let modifier = modifierLowerer.lower(modifierCall) {
                 let keys = Set(modifier.effects.compactMap { effect -> String? in
@@ -724,8 +737,86 @@ public class ViewLowerer {
                 viewNode.applyModifier(modifier)
             }
         }
-        
+
+        if !presented.isEmpty {
+            return IRViewNode(componentName: "", children: [viewNode] + presented)
+        }
         return viewNode
+    }
+
+    /// .sheet(isPresented: $show) { content } -> <Sheet isPresented onDismiss>content</Sheet>
+    private func lowerSheet(_ call: FunctionCallExprSyntax) -> IRViewNode? {
+        let args = Array(call.arguments)
+        guard args.count == 1, args[0].label?.text == "isPresented", let content = call.trailingClosure,
+              call.additionalTrailingClosures.isEmpty, let binding = resolveBinding(args[0].expression) else {
+            context.addDiagnostic("not yet supported: .sheet form (only .sheet(isPresented:) { … })", at: call)
+            return nil
+        }
+        context.markComponentUsed("Sheet")
+        return IRViewNode(componentName: "Sheet", properties: [
+            IRProperty(name: "isPresented", value: binding.value),
+            IRProperty(name: "onDismiss", value: .closure(IRClosureExpression(
+                parameters: [], body: [.expression(binding.assign(.boolLiteral(false)))]))),
+        ], children: lowerViewContent(content.statements, in: "sheet"))
+    }
+
+    /// .alert("Title", isPresented: $x) { Button(…) … } message: { Text("…") } -> swiftuijs Alert.
+    /// Every button dismisses after its action, like SwiftUI; no buttons means a single OK.
+    private func lowerAlert(_ call: FunctionCallExprSyntax) -> IRViewNode? {
+        let args = Array(call.arguments)
+        guard args.count == 2, args[0].label == nil, args[1].label?.text == "isPresented",
+              let binding = resolveBinding(args[1].expression) else {
+            context.addDiagnostic("not yet supported: .alert form (only .alert(_:isPresented:) { … })", at: call)
+            return nil
+        }
+        let dismiss = IRStatement.expression(binding.assign(.boolLiteral(false)))
+        var buttons: [IRExpression] = []
+        for item in call.trailingClosure?.statements ?? [] {
+            guard let button = (item.item.as(ExpressionStmtSyntax.self)?.expression ?? item.item.as(ExprSyntax.self))?
+                    .as(FunctionCallExprSyntax.self),
+                  button.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Button",
+                  let title = button.arguments.first, title.label == nil,
+                  button.arguments.count <= 2, let action = button.trailingClosure else {
+                context.addDiagnostic("not yet supported: alert action \(item.trimmedDescription)", at: item)
+                continue
+            }
+            var fields: [(String, IRExpression)] = [("label", exprLowerer.lower(title.expression))]
+            if button.arguments.count == 2 {
+                let role = Array(button.arguments)[1]
+                guard role.label?.text == "role" else {
+                    context.addDiagnostic("not yet supported: alert button argument \(role.trimmedDescription)", at: role)
+                    continue
+                }
+                fields.append(("style", exprLowerer.lower(role.expression)))
+            }
+            let body = (stmtLowerer.map { lowerer in action.statements.map { lowerer.lowerCodeBlockItem($0) } } ?? []) + [dismiss]
+            fields.append(("action", .closure(IRClosureExpression(parameters: [], body: body))))
+            buttons.append(.dictionary(fields))
+        }
+        if buttons.isEmpty {
+            buttons = [.dictionary([("label", .stringLiteral("OK")),
+                                    ("action", .closure(IRClosureExpression(parameters: [], body: [dismiss])))])]
+        }
+
+        var properties = [
+            IRProperty(name: "title", value: exprLowerer.lower(args[0].expression)),
+            IRProperty(name: "isVisible", value: binding.value),
+            IRProperty(name: "onDismiss", value: .closure(IRClosureExpression(parameters: [], body: [dismiss]))),
+            IRProperty(name: "buttons", value: .array(buttons)),
+        ]
+        for extra in call.additionalTrailingClosures {
+            guard extra.label.text == "message", extra.closure.statements.count == 1,
+                  let text = (extra.closure.statements.first?.item.as(ExpressionStmtSyntax.self)?.expression
+                              ?? extra.closure.statements.first?.item.as(ExprSyntax.self))?.as(FunctionCallExprSyntax.self),
+                  text.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName.text == "Text",
+                  let message = text.arguments.first, text.arguments.count == 1 else {
+                context.addDiagnostic("not yet supported: alert \(extra.label.text) content", at: extra)
+                continue
+            }
+            properties.append(IRProperty(name: "message", value: exprLowerer.lower(message.expression)))
+        }
+        context.markComponentUsed("Alert")
+        return IRViewNode(componentName: "Alert", properties: properties)
     }
     
     /// Order in which box modifiers flatten correctly onto one element.

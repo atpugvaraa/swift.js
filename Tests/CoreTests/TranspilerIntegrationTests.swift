@@ -1254,4 +1254,47 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
         }
     }
+
+    func testSheetAndAlertArePresentedFromBindings() throws {
+        let source = """
+            import SwiftUI
+
+            struct Page: View {
+                @State private var showSheet = false
+                @State private var showAlert = false
+                @State private var count = 3
+
+                var body: some View {
+                    VStack {
+                        Button("Edit") { showSheet = true }
+                        Button("Reset", role: .destructive) { showAlert = true }
+                    }
+                    .sheet(isPresented: $showSheet) {
+                        Text("Editing")
+                    }
+                    .alert("Reset count?", isPresented: $showAlert) {
+                        Button("Reset", role: .destructive) { count = 0 }
+                        Button("Cancel", role: .cancel) { }
+                    } message: {
+                        Text("This can't be undone.")
+                    }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            #"buttonRole={"destructive"}"#,
+            "<Sheet isPresented={showSheet} onDismiss={() => setShowSheet(false)}>",
+            #"<Alert title={"Reset count?"} isVisible={showAlert} onDismiss={() => setShowAlert(false)}"#,
+            #""label": "Reset", "style": "destructive", "action": () => {"#,
+            "setCount(0);",
+            #""label": "Cancel", "style": "cancel", "action": () => setShowAlert(false) }"#,
+            #"message={"This can't be undone."}"#,
+            "<>\n<VStack",
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+    }
 }

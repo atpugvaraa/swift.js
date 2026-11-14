@@ -120,7 +120,7 @@ public final class CapabilityRegistry {
     public func registerDefaults() {
         let components: [(String, [String])] = [
             ("Text", ["content"]),
-            ("Button", ["title", "action"]),
+            ("Button", ["title", "action", "role"]),
             ("VStack", ["alignment", "spacing"]),
             ("HStack", ["alignment", "spacing"]),
             ("ZStack", ["alignment"]),

@@ -156,6 +156,8 @@ public class StateLoweringPass: CompilerPass {
             return .subscript(base: lower(base), index: lower(index))
         case .array(let elements):
             return .array(elements.map(lower))
+        case .dictionary(let pairs):
+            return .dictionary(pairs.map { ($0.0, lower($0.1)) })
         case .closure(let closure):
             return .closure(IRClosureExpression(parameters: closure.parameters, body: lowerBody(closure.body, stateVars)))
         case .interpolatedString(let parts):
@@ -326,6 +328,7 @@ public class StateLoweringPass: CompilerPass {
         case .functionCall(let c, let args): return check(c) || args.contains { check($0.value) }
         case .assignment(let t, let v), .augmentedAssignment(let t, _, let v): return check(t) || check(v)
         case .array(let es): return es.contains(where: check)
+        case .dictionary(let pairs): return pairs.contains { check($0.1) }
         case .objectSpread(let b, let o): return check(b) || o.contains { check($0.1) }
         case .castToTypeOf(let v, _): return check(v)  // `typeof x` is compile-time only
         case .interpolatedString(let parts):

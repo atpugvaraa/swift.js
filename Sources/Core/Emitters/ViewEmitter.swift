@@ -86,6 +86,11 @@ public final class ViewEmitter {
         // 4. Generate JSX
         let tag = view.componentName
 
+        // A fragment: a view plus what it presents (sheet, alert)
+        if tag.isEmpty {
+            return "<>\n\(view.children.map(emit).joined(separator: "\n"))\n</>"
+        }
+
         for child in view.children {
             bodyParts.append(tag == "List" ? emitRow(child) : emit(child))
         }
