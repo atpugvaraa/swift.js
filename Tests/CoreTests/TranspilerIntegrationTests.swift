@@ -1132,4 +1132,40 @@ final class TranspilerIntegrationTests: XCTestCase {
             XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
         }
     }
+
+    func testSliderAndStepper() throws {
+        let source = """
+            import SwiftUI
+
+            struct Settings { var size = 12 }
+
+            struct Page: View {
+                @State private var volume = 0.5
+                @State private var settings = Settings()
+
+                var body: some View {
+                    VStack {
+                        Slider(value: $volume)
+                        Slider(value: $volume, in: 0...10, step: 2)
+                        Stepper("Size", value: $settings.size, in: 8...24)
+                    }
+                }
+            }
+            """
+
+        let output = try Transpiler().transpile(source)
+
+        for expected in [
+            "<Slider value={volume} onValueChange={setVolume} min={0} max={1} step={0.01} />",
+            "<Slider value={volume} onValueChange={setVolume} min={0} max={10} step={2} />",
+            #"<Stepper aria-label={"Size"} value={settings.size} onValueChange={(value) => setSettings((settings) => ({ ...settings, size: value }))} min={8} max={24} />"#,
+        ] {
+            XCTAssertTrue(output.contains(expected), "missing \(expected) in:\n\(output)")
+        }
+
+        let open = source.replacingOccurrences(of: "in: 8...24", with: "in: 8..<24")
+        XCTAssertThrowsError(try Transpiler().transpile(open)) { error in
+            XCTAssertTrue("\(error)".contains("not yet supported: Stepper range 8..<24"), "\(error)")
+        }
+    }
 }

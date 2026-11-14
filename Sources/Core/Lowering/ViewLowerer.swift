@@ -37,6 +37,9 @@ public class ViewLowerer {
         if componentName == "Label" {
             return lowerLabel(callExpr)
         }
+        if componentName == "Slider" || componentName == "Stepper" {
+            return lowerRangeControl(callExpr, component: componentName)
+        }
         // Validate runtime capabilities
         let isRuntimeView = context.componentRegistry.definition(for: componentName)?.kind == .runtimeView
         let isSupported = context.capabilityRegistry.supportsComponent(componentName)
@@ -469,22 +472,73 @@ public class ViewLowerer {
         guard let label = properties.first(where: { $0.name == "label" })?.value else {
             return IRViewNode(componentName: "Toggle", properties: properties, modifiers: [], children: [], statements: [])
         }
+        return labeledRow(label, control: IRViewNode(
+            componentName: "Toggle", properties: properties.filter { $0.name != "label" }))
+    }
+
+    /// SwiftUI controls show their label leading and the control trailing; swiftuijs controls
+    /// have no label, so emit HStack { Text(label) Spacer() control(aria-label:) }.
+    private func labeledRow(_ label: IRExpression, control: IRViewNode) -> IRViewNode {
         for name in ["HStack", "Text", "Spacer"] { context.markComponentUsed(name) }
-        let toggle = IRViewNode(
-            componentName: "Toggle",
-            properties: [IRProperty(name: "aria-label", value: label)] + properties.filter { $0.name != "label" },
-            modifiers: [], children: [], statements: [])
+        control.properties.insert(IRProperty(name: "aria-label", value: label), at: 0)
         return IRViewNode(
             componentName: "HStack",
             properties: [IRProperty(name: "alignment", value: .stringLiteral("center"))],
-            modifiers: [],
             children: [
-                IRViewNode(componentName: "Text", properties: [IRProperty(name: "content", value: label)],
-                           modifiers: [], children: [], statements: []),
-                IRViewNode(componentName: "Spacer", properties: [], modifiers: [], children: [], statements: []),
-                toggle,
-            ],
-            statements: [])
+                IRViewNode(componentName: "Text", properties: [IRProperty(name: "content", value: label)]),
+                IRViewNode(componentName: "Spacer"),
+                control,
+            ])
+    }
+
+    /// Slider(value: $x, in: 0...1, step: 0.1) and Stepper("Label", value: $n, in: 1...10, step: 1)
+    /// -> value / onValueChange / min / max / step.
+    private func lowerRangeControl(_ callExpr: FunctionCallExprSyntax, component: String) -> IRViewNode? {
+        var label: IRExpression?
+        var properties: [IRProperty] = []
+        var hasStep = false, hasRange = false
+        for (index, arg) in callExpr.arguments.enumerated() {
+            switch arg.label?.text {
+            case nil where index == 0 && component == "Stepper":
+                label = exprLowerer.lower(arg.expression)
+            case "value":
+                guard let binding = resolveBinding(arg.expression) else { return nil }
+                let store = IRExpression.closure(IRClosureExpression(
+                    parameters: [IRClosureParameter(name: "value")], body: [.expression(binding.assign(.identifier("value")))]))
+                properties.append(IRProperty(name: "value", value: binding.value))
+                properties.append(IRProperty(name: "onValueChange", value: binding.rootSetter ?? store))
+            case "in":
+                guard let range = arg.expression.as(InfixOperatorExprSyntax.self),
+                      range.operator.as(BinaryOperatorExprSyntax.self)?.operator.text == "..." else {
+                    context.addDiagnostic("not yet supported: \(component) range \(arg.expression.trimmedDescription)", at: arg)
+                    return nil
+                }
+                hasRange = true
+                properties.append(IRProperty(name: "min", value: exprLowerer.lower(range.leftOperand)))
+                properties.append(IRProperty(name: "max", value: exprLowerer.lower(range.rightOperand)))
+            case "step":
+                hasStep = true
+                properties.append(IRProperty(name: "step", value: exprLowerer.lower(arg.expression)))
+            default:
+                context.addDiagnostic("not yet supported: \(component) argument \(arg.trimmedDescription)", at: arg)
+                return nil
+            }
+        }
+        if callExpr.trailingClosure != nil {
+            context.addDiagnostic("not yet supported: \(component) with a label closure", at: callExpr)
+            return nil
+        }
+        if component == "Slider" {
+            // SwiftUI sliders default to 0...1 and are continuous; an HTML range steps by 1.
+            // ponytail: fixed 0.01 step when none is given; derive from the range if it matters.
+            if !hasRange {
+                properties += [IRProperty(name: "min", value: .numberLiteral(0)), IRProperty(name: "max", value: .numberLiteral(1))]
+            }
+            if !hasStep { properties.append(IRProperty(name: "step", value: .numberLiteral(0.01))) }
+        }
+        context.markComponentUsed(component)
+        let control = IRViewNode(componentName: component, properties: properties)
+        return label.map { labeledRow($0, control: control) } ?? control
     }
     
     private func lowerIRExpressionToView(_ expr: IRExpression) -> IRViewNode? {
