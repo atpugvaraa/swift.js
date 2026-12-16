@@ -1,0 +1,19 @@
+# Tells atpugvaraa/homebrew-atpugvaraa to bump this package right away
+# instead of waiting for its weekly run.
+# Needs secret HOMEBREW_TAP_TOKEN: fine-grained PAT, only the tap repo, Contents: read and write.
+name: Notify tap
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch bump
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          [[ -n "$GH_TOKEN" ]] || { echo "::warning::HOMEBREW_TAP_TOKEN not set; the tap picks this up on its weekly run"; exit 0; }
+          gh api repos/atpugvaraa/homebrew-atpugvaraa/dispatches -f event_type=bump
